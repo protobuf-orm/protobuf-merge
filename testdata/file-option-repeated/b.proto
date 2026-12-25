@@ -1,0 +1,6 @@
+// A repeated option keeps every value it has. Where both files set it the
+// overlay's are the ones kept, all of them, and base's are not added to them.
+option (both) = 3;
+option (both) = 4;
+option (overlay_only) = 5;
+option (overlay_only) = 6;

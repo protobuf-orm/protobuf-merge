@@ -1,0 +1,18 @@
+edition = "2023";
+package sample;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "example.com/a";
+option (base_only) = 1;
+option (base_only) = 2;
+option (both) = 3;
+option (both) = 4;
+option (overlay_only) = 5;
+option (overlay_only) = 6;
+
+extend google.protobuf.FileOptions {
+  repeated int32 base_only = 50000;
+  repeated int32 both = 50001;
+  repeated int32 overlay_only = 50002;
+}

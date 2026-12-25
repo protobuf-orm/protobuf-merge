@@ -27,7 +27,7 @@ on top:
 | nested message / enum       | name              | merged recursively                                                             |
 | reserved / extension ranges | —                 | base's are preserved                                                           |
 | imports                     | path              | unioned; a path both import is one import, `public` if either says so          |
-| file options                | name              | unioned; the overlay wins                                                      |
+| file options                | name              | unioned; the overlay wins, with every value where it repeats the option        |
 | top-level `extend`          | whole block       | overlay's appended, except one identical to a block of the base                |
 | option on a message, enum, oneof or service | name | overlay-only are appended; one both declare is **merged** when both values are message literals (see below), and otherwise keeps the base's |
 | comments                    | —                 | leading and trailing comments are preserved                                    |
@@ -163,7 +163,8 @@ go test ./internal/merge -update
   (or vice-versa) is not cross-matched: it would be declared twice, and is
   refused as a collision.
 - Options are de-duplicated by name: a **file** option takes the overlay's value
-  on a collision (overlay wins); an option on a message/enum/oneof/service is
+  on a collision (overlay wins; of a repeated option, all the overlay's values and
+  none of the base's); an option on a message/enum/oneof/service is
   merged as described above, keeping the **base's** value where the two set a
   scalar differently. Text alone cannot tell a repeated field from a singular
   one, so a repeated field written as a single `name: {...}` on each side is

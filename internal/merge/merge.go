@@ -1527,27 +1527,38 @@ func canonical(f *protoast.File, v ast.ValueNode) string {
 // values — or merely spaced differently — in both files collapses to one. The
 // overlay (b) wins on a name collision, and a value that differs is reported.
 // Position is first-seen.
+//
+// A name one file declares several times is a repeated option, and every
+// occurrence of the winning side's is kept. The other side's are not added to
+// them: text alone cannot tell a repeated option from a singular one, and two
+// of `go_package` do not compile.
 func (m *merger) unionOptions() []string {
 	m.checkFileOptions()
 
-	var order []string
-	val := map[string]string{}
-	for _, f := range []*protoast.File{m.a, m.b} {
-		for _, d := range f.Node.Decls {
-			o, ok := d.(*ast.OptionNode)
-			if !ok {
-				continue
-			}
-			key := optionKey(f, o)
-			if _, seen := val[key]; !seen {
-				order = append(order, key)
-			}
-			val[key] = f.Text(o)
+	a_order, a_opts := fileOptions(m.a)
+	b_order, b_opts := fileOptions(m.b)
+	var out []string
+	emit := func(f *protoast.File, key string, opts []*ast.OptionNode) {
+		if !strings.HasPrefix(key, "(") {
+			// protobuf's own file options are all singular. One said twice is
+			// an input that does not compile, and its last is what was kept.
+			opts = opts[len(opts)-1:]
+		}
+		for _, o := range opts {
+			out = append(out, f.Text(o))
 		}
 	}
-	out := make([]string, 0, len(order))
-	for _, k := range order {
-		out = append(out, val[k])
+	for _, key := range a_order {
+		if bs, ok := b_opts[key]; ok {
+			emit(m.b, key, bs)
+		} else {
+			emit(m.a, key, a_opts[key])
+		}
+	}
+	for _, key := range b_order {
+		if _, ok := a_opts[key]; !ok {
+			emit(m.b, key, b_opts[key])
+		}
 	}
 	return out
 }

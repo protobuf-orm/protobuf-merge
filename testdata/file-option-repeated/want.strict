@@ -1,0 +1,2 @@
+merge: 1 strict conflict(s):
+  - option-value: <file> option (both) (base 1, 2, overlay 3, 4; the overlay's is kept) at a.proto:10:1
