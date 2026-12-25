@@ -257,11 +257,13 @@ func (m *merger) topLevel() []string {
 	for _, p := range rpc_pairs {
 		req, res := p[0], p[1]
 		req_new := reg[req] != nil && !emitted[req]
-		res_new := reg[res] != nil && !emitted[res]
 		if req_new {
 			emitted[req] = true
 			order = append(order, req)
 		}
+		// Asked only once the request is out: a message that is both sides of
+		// the rpc is one declaration, and is written once.
+		res_new := reg[res] != nil && !emitted[res]
 		if res_new {
 			emitted[res] = true
 			order = append(order, res)
