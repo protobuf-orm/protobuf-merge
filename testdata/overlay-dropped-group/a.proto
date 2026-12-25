@@ -1,0 +1,12 @@
+syntax = "proto2";
+
+package sample;
+
+message M {
+  optional group Same = 1 {
+    optional int32 v = 1;
+  }
+  oneof k {
+    string s = 2;
+  }
+}

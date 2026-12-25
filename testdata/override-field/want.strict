@@ -1,0 +1,2 @@
+merge: 1 strict conflict(s):
+  - field-retyped: name (type string -> int64) at a.proto:7:3

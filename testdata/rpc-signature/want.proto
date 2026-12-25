@@ -1,0 +1,15 @@
+edition = "2023";
+package sample;
+
+service FooService {
+  rpc Get(C) returns (C);
+  rpc Watch(A) returns (stream B);
+  rpc Same(A) returns (stream B);
+  rpc Kept(A) returns (C);
+}
+
+message C {}
+
+message A {}
+
+message B {}

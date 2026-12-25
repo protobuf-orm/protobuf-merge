@@ -1,0 +1,3 @@
+merge: 2 strict conflict(s):
+  - dropped: M.k (the overlay's `group H = 6` at b.proto:8:5 is left out) at a.proto:9:3
+  - dropped: M (the overlay's `group G = 5` at b.proto:4:3 is left out) at a.proto:5:1

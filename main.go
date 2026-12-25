@@ -14,7 +14,7 @@ import (
 
 func main() {
 	out := flag.String("o", "", "write merged output to this file (default: stdout)")
-	strict := flag.Bool("strict", false, "fail on incompatible redefinitions instead of letting the overlay win")
+	strict := flag.Bool("strict", false, "fail when the overlay redefines a base element (a field's name, number or type, an rpc's signature, an option's value, the edition, a message as an enum) or part of it is left out, instead of letting one side win")
 	compact := flag.Bool("compact", false, "use compact (dynamic) formatting instead of the default buf-style layout")
 	flag.Usage = usage
 	flag.Parse()
@@ -51,7 +51,8 @@ func usage() {
 Overlay the overlay file onto the base file and print the formatted result.
 The base provides the file header (edition/syntax, package); the overlay's
 declarations are merged in by name (fields matched by number, then name), with
-the overlay winning on collisions. The overlay may be an incomplete fragment.
+the overlay winning where both declare one. The overlay may be an incomplete
+fragment.
 
 flags:
 `)

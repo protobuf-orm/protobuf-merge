@@ -1,0 +1,19 @@
+edition = "2023";
+package sample;
+
+message T {
+  extensions 100 to 199;
+}
+
+message M {
+  reserved 2 to 5;
+  reserved 6 to 9;
+  reserved old;
+  string a = 1;
+  message Nested {}
+}
+
+enum E {
+  reserved 10 to max;
+  E_UNSPECIFIED = 0;
+}

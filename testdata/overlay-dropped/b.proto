@@ -1,0 +1,24 @@
+// None of these are carried into what base declares too. Those base says already,
+// however it says them, lose nothing.
+message T {
+  extensions 100 to 149, 150 to 199;
+  extensions 200 to 299;
+}
+
+message M {
+  reserved 4 to 7;
+  reserved old;
+  reserved 20, 21;
+  reserved older;
+  extend T {
+    string note = 100;
+  }
+  message Nested {
+    reserved 1;
+  }
+}
+
+enum E {
+  reserved 11, 2147483647;
+  reserved 7;
+}

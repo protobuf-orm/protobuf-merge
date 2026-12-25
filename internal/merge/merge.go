@@ -14,6 +14,7 @@ package merge
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/bufbuild/protocompile/ast"
@@ -24,10 +25,28 @@ import (
 
 // Options configures a merge.
 type Options struct {
-	// Strict makes Merge return an error when the overlay redefines a base
-	// element incompatibly (field number reused with a different name/type,
-	// rpc signature change, edition mismatch, an option value both set
-	// differently) instead of silently letting one side win.
+	// Strict makes Merge return an error, instead of silently letting one side
+	// win, when the overlay redefines a base element or when something it
+	// declares is left out:
+	//
+	//   - a field, map fields included, renamed, renumbered or given another
+	//     type ("field-renamed", "field-renumbered", "field-retyped");
+	//   - an rpc given another request, response or `stream`
+	//     ("rpc-signature");
+	//   - an option value both set differently, on the file or on a message,
+	//     enum, oneof or service ("option-value");
+	//   - another edition or syntax ("edition");
+	//   - a top-level message that the overlay declares as an enum, or the
+	//     reverse, whose overlay declaration is left out ("declaration-kind");
+	//   - a `reserved`, `extensions`, group or nested `extend` the overlay puts
+	//     in something the base declares too, which is left out ("dropped"). One
+	//     that says no more than the base does already loses nothing and is not
+	//     reported.
+	//
+	// A field or rpc overridden with the `_` placeholder is meant to differ and
+	// is not reported. Nor are differences the merge is documented to settle
+	// and that are none of the above: an enum value's number, a field's label
+	// and options, an rpc's options, and `package`.
 	Strict bool
 	// Compact uses the formatter's dynamic layout (short bodies inline)
 	// instead of the default buf-compatible layout.
@@ -79,7 +98,10 @@ func Merge(a_name string, a []byte, b_name string, b []byte, opts Options) ([]by
 
 // Conflict describes an incompatible redefinition detected during the merge.
 type Conflict struct {
-	Kind   string // e.g. "field-renamed", "field-retyped", "rpc-signature", "edition", "option-value"
+	// Kind is one of "field-renamed", "field-renumbered", "field-retyped",
+	// "rpc-signature", "option-value", "edition", "declaration-kind" and
+	// "dropped"; Options.Strict says what each is.
+	Kind   string
 	Name   string // qualified element name
 	Detail string // human-readable description of A-vs-B difference
 	Pos    string // file:line:col of the A element
@@ -139,7 +161,7 @@ func (m *merger) file() string {
 		head.WriteString(imp)
 		head.WriteString("\n")
 	}
-	for _, opt := range unionOptions(m.a, m.b) {
+	for _, opt := range m.unionOptions() {
 		head.WriteString(opt)
 		head.WriteString("\n")
 	}
@@ -204,6 +226,14 @@ func (m *merger) topLevel() []string {
 		}
 	}
 
+	a_types := map[string]ast.Node{}
+	checkKind := func(nm, kind string, n ast.Node) {
+		// Only the kind can differ here: one of the same kind was merged.
+		if an, ok := a_types[nm]; ok {
+			m.conflict("declaration-kind", nm, fmt.Sprintf("the overlay's %s at %s is left out", kind, position(m.b, n)), m.a, an)
+		}
+	}
+
 	consumed := map[ast.Node]bool{}
 	var svc_blocks, extend_blocks []string
 	a_extends := map[string]bool{}
@@ -213,6 +243,7 @@ func (m *merger) topLevel() []string {
 		switch n := d.(type) {
 		case *ast.MessageNode:
 			nm := name(n.Name)
+			a_types[nm] = n
 			if bn, ok := b_msg[nm]; ok {
 				consumed[bn] = true
 				refs := append(referencedNames(m.a, n), referencedNames(m.b, bn)...)
@@ -222,6 +253,7 @@ func (m *merger) topLevel() []string {
 			}
 		case *ast.EnumNode:
 			nm := name(n.Name)
+			a_types[nm] = n
 			if bn, ok := b_enum[nm]; ok {
 				consumed[bn] = true
 				addEntry(nm, m.enum(nm, n, bn), nil, false)
@@ -248,8 +280,10 @@ func (m *merger) topLevel() []string {
 		}
 		switch n := d.(type) {
 		case *ast.MessageNode:
+			checkKind(name(n.Name), "message", n)
 			addEntry(name(n.Name), m.b.LeadingAndText(n), referencedNames(m.b, n), true)
 		case *ast.EnumNode:
+			checkKind(name(n.Name), "enum", n)
 			addEntry(name(n.Name), m.b.LeadingAndText(n), nil, true)
 		case *ast.ServiceNode:
 			svc_blocks = append(svc_blocks, m.b.LeadingAndText(n))
@@ -468,6 +502,7 @@ func (m *merger) message(path string, a, b *ast.MessageNode) string {
 		case *ast.MapFieldNode:
 			if bel, ok := matchField(b_field_num, b_field_name, consumed, n.Tag, n.Name); ok {
 				consumed[bel] = true
+				m.checkField(n, bel)
 				fields.element(m.b, bel, name(n.Name))
 				emit(m.overrideField(name(n.Name), bel))
 			} else {
@@ -515,6 +550,8 @@ func (m *merger) message(path string, a, b *ast.MessageNode) string {
 		case *ast.FieldNode, *ast.MapFieldNode, *ast.OneofNode, *ast.MessageNode, *ast.EnumNode:
 			fields.element(m.b, el, "")
 			emit(m.b.LeadingAndText(el))
+		default:
+			m.checkDropped(path, a, nodesOf(a.Decls), el)
 		}
 	}
 
@@ -566,6 +603,8 @@ func (m *merger) oneof(a, b *ast.OneofNode, fields *claims) string {
 		case *ast.FieldNode:
 			fields.element(m.b, el, "")
 			emit(m.b.LeadingAndText(el))
+		default:
+			m.checkDropped(fields.path+"."+name(a.Name), a, nodesOf(a.Decls), el)
 		}
 	}
 
@@ -617,6 +656,8 @@ func (m *merger) enum(path string, a, b *ast.EnumNode) string {
 		case *ast.EnumValueNode:
 			values.element(m.b, el, "")
 			emit(m.b.LeadingAndText(el))
+		default:
+			m.checkDropped(path, a, nodesOf(a.Decls), el)
 		}
 	}
 
@@ -645,6 +686,7 @@ func (m *merger) service(a, b *ast.ServiceNode) string {
 		if r, ok := el.(*ast.RPCNode); ok {
 			if br, ok := b_rpc[name(r.Name)]; ok {
 				consumed[br] = true
+				m.checkRPC(name(a.Name), r, br)
 				emit(m.mergeRPC(r, br))
 				continue
 			}
@@ -757,27 +799,197 @@ func (m *merger) allowsAlias(a, b *ast.EnumNode) bool {
 
 // --- conflict checks (only recorded; enforced by the public API in strict mode) ---
 
-func (m *merger) checkField(a *ast.FieldNode, bn ast.Node) {
-	b, ok := bn.(*ast.FieldNode)
-	if !ok {
+// checkField reports a field, or a map field, that the overlay's bn overrides
+// with another name, number or type. A map against a plain field is another type
+// like any other.
+func (m *merger) checkField(an, bn ast.Node) {
+	a, a_ok := fieldOf(m.a, an)
+	b, b_ok := fieldOf(m.b, bn)
+	if !a_ok || !b_ok {
 		return
 	}
-	an, b_num := tagVal(a.Tag), tagVal(b.Tag)
-	a_name, b_name := name(a.Name), name(b.Name)
-	if b_name == "_" {
+	if b.name == "_" {
 		// Overlay explicitly keeps the base name; not a conflict.
 		return
 	}
 	switch {
-	case an == b_num && a_name != b_name:
-		m.conflict("field-renamed", a_name, fmt.Sprintf("number %d renamed %q -> %q", an, a_name, b_name), m.a, a)
-	case an != b_num && a_name == b_name:
-		m.conflict("field-renumbered", a_name, fmt.Sprintf("%q renumbered %d -> %d", a_name, an, b_num), m.a, a)
-	case an == b_num && a_name == b_name:
-		if at, bt := m.a.Text(a.FldType), m.b.Text(b.FldType); at != bt {
-			m.conflict("field-retyped", a_name, fmt.Sprintf("type %s -> %s", at, bt), m.a, a)
+	case a.number == b.number && a.name != b.name:
+		m.conflict("field-renamed", a.name, fmt.Sprintf("number %d renamed %q -> %q", a.number, a.name, b.name), m.a, an)
+	case a.number != b.number && a.name == b.name:
+		m.conflict("field-renumbered", a.name, fmt.Sprintf("%q renumbered %d -> %d", a.name, a.number, b.number), m.a, an)
+	case a.number == b.number && a.name == b.name:
+		if a.typ != b.typ {
+			m.conflict("field-retyped", a.name, fmt.Sprintf("type %s -> %s", a.typ, b.typ), m.a, an)
 		}
 	}
+}
+
+// field is what checkField compares of a plain field or a map field.
+type field struct {
+	name   string
+	number uint64
+	typ    fieldType
+}
+
+// fieldType is a field's type; key is "" for one that is not a map.
+type fieldType struct {
+	key   string
+	value string
+}
+
+func (t fieldType) String() string {
+	if t.key == "" {
+		return t.value
+	}
+	return "map<" + t.key + ", " + t.value + ">"
+}
+
+func fieldOf(f *protoast.File, n ast.Node) (field, bool) {
+	switch n := n.(type) {
+	case *ast.FieldNode:
+		return field{name(n.Name), tagVal(n.Tag), fieldType{value: f.Text(n.FldType)}}, true
+	case *ast.MapFieldNode:
+		return field{name(n.Name), tagVal(n.Tag), fieldType{f.Text(n.MapType.KeyType), f.Text(n.MapType.ValueType)}}, true
+	}
+	return field{}, false
+}
+
+// checkRPC reports an rpc of service svc whose request, response or `stream`
+// the overlay changes. One that says `_` on either side is written to change
+// the other, as a field named `_` is, and is not reported.
+func (m *merger) checkRPC(svc string, a, b *ast.RPCNode) {
+	if m.bTypeName(b.Input) == "_" || m.bTypeName(b.Output) == "_" {
+		return
+	}
+	for _, side := range []struct {
+		what string
+		a, b *ast.RPCTypeNode
+	}{{"request", a.Input, b.Input}, {"response", a.Output, b.Output}} {
+		if side.a == nil || side.b == nil {
+			continue
+		}
+		at, bt := m.aTypeName(side.a), m.bTypeName(side.b)
+		if at == bt && (side.a.Stream != nil) == (side.b.Stream != nil) {
+			continue
+		}
+		m.conflict("rpc-signature", svc+"."+name(a.Name), fmt.Sprintf("%s %s -> %s", side.what, m.a.Text(side.a), m.b.Text(side.b)), m.a, a)
+	}
+}
+
+// maxTag is the largest number a field can have.
+const maxTag = 1<<29 - 1
+
+// checkDropped reports el, which the overlay puts in base element a and which
+// is left out of the output, unless a's own declarations say as much already.
+func (m *merger) checkDropped(path string, a ast.Node, a_decls []ast.Node, el ast.Node) {
+	// What `max` stands for in a range.
+	top := int32(maxTag)
+	if _, ok := a.(*ast.EnumNode); ok {
+		top = math.MaxInt32
+	}
+
+	var what string
+	switch n := el.(type) {
+	case *ast.ReservedNode:
+		if reservedHeld(a_decls, n, top) {
+			return
+		}
+		what = oneLine(m.b.Text(n))
+	case *ast.ExtensionRangeNode:
+		if n.Options == nil && extensionsHeld(a_decls, n, top) {
+			return
+		}
+		what = oneLine(m.b.Text(n))
+	case *ast.GroupNode:
+		what = fmt.Sprintf("group %s = %d", name(n.Name), tagVal(n.Tag))
+	case *ast.ExtendNode:
+		what = "extend " + string(n.Extendee.AsIdentifier())
+	default:
+		return
+	}
+	for _, d := range a_decls {
+		if tokens(m.a, d) == tokens(m.b, el) {
+			return
+		}
+	}
+	m.conflict("dropped", path, fmt.Sprintf("the overlay's `%s` at %s is left out", what, position(m.b, el)), m.a, a)
+}
+
+// oneLine is a statement's text on one line, without its `;`.
+func oneLine(text string) string {
+	return strings.Join(strings.Fields(strings.TrimSuffix(text, ";")), " ")
+}
+
+// reservedHeld reports whether every name and number n reserves is reserved in
+// decls already, by however many statements.
+func reservedHeld(decls []ast.Node, n *ast.ReservedNode, top int32) bool {
+	var ranges []*ast.RangeNode
+	names := map[string]bool{}
+	for _, d := range decls {
+		if r, ok := d.(*ast.ReservedNode); ok {
+			ranges = append(ranges, r.Ranges...)
+			for _, nm := range reservedNames(r) {
+				names[nm] = true
+			}
+		}
+	}
+	for _, nm := range reservedNames(n) {
+		if !names[nm] {
+			return false
+		}
+	}
+	return rangesHeld(ranges, n.Ranges, top)
+}
+
+// reservedNames are the names n reserves, which editions write as identifiers
+// and the syntaxes before them as strings.
+func reservedNames(n *ast.ReservedNode) []string {
+	var out []string
+	for _, s := range n.Names {
+		out = append(out, s.AsString())
+	}
+	for _, id := range n.Identifiers {
+		out = append(out, id.Val)
+	}
+	return out
+}
+
+func extensionsHeld(decls []ast.Node, n *ast.ExtensionRangeNode, top int32) bool {
+	var ranges []*ast.RangeNode
+	for _, d := range decls {
+		if r, ok := d.(*ast.ExtensionRangeNode); ok {
+			ranges = append(ranges, r.Ranges...)
+		}
+	}
+	return rangesHeld(ranges, n.Ranges, top)
+}
+
+// rangesHeld reports whether every number in want is in one of have.
+func rangesHeld(have, want []*ast.RangeNode, top int32) bool {
+	bounds := func(r *ast.RangeNode) (lo, hi int64, ok bool) {
+		l, l_ok := r.StartValueAsInt32(math.MinInt32, top)
+		h, h_ok := r.EndValueAsInt32(math.MinInt32, top)
+		return int64(l), int64(h), l_ok && h_ok
+	}
+	for _, w := range want {
+		lo, hi, ok := bounds(w)
+		if !ok {
+			return false
+		}
+		for lo <= hi {
+			next := lo
+			for _, h := range have {
+				if h_lo, h_hi, ok := bounds(h); ok && h_lo <= lo && lo <= h_hi {
+					next = max(next, h_hi+1)
+				}
+			}
+			if next == lo {
+				return false
+			}
+			lo = next
+		}
+	}
+	return true
 }
 
 // overrideField renders the overlay element bn that replaces a base field named
@@ -964,6 +1176,15 @@ func optionsOf[T ast.Node](f *protoast.File, decls []T) map[string]*ast.OptionNo
 	return out
 }
 
+// nodesOf is decls as plain nodes.
+func nodesOf[T ast.Node](decls []T) []ast.Node {
+	out := make([]ast.Node, 0, len(decls))
+	for _, d := range decls {
+		out = append(out, d)
+	}
+	return out
+}
+
 // overlayOption answers the text of el when it is an option of A's that B
 // declares as well, and marks B's consumed; see mergeOption.
 func (m *merger) overlayOption(scope string, el ast.Node, b_opts map[string]*ast.OptionNode, consumed map[ast.Node]bool) (string, bool) {
@@ -1146,11 +1367,14 @@ func canonical(f *protoast.File, v ast.ValueNode) string {
 // unionOptions collects file-level options from a then b, de-duplicated by
 // option name (not by exact text) so that a singular option set to different
 // values — or merely spaced differently — in both files collapses to one. The
-// overlay (b) wins on a name collision. Position is first-seen.
-func unionOptions(a, b *protoast.File) []string {
+// overlay (b) wins on a name collision, and a value that differs is reported.
+// Position is first-seen.
+func (m *merger) unionOptions() []string {
+	m.checkFileOptions()
+
 	var order []string
 	val := map[string]string{}
-	for _, f := range []*protoast.File{a, b} {
+	for _, f := range []*protoast.File{m.a, m.b} {
 		for _, d := range f.Node.Decls {
 			o, ok := d.(*ast.OptionNode)
 			if !ok {
@@ -1168,6 +1392,52 @@ func unionOptions(a, b *protoast.File) []string {
 		out = append(out, val[k])
 	}
 	return out
+}
+
+// checkFileOptions reports the file-level options both sides set differently.
+// The overlay's are the ones kept, unlike checkValue's. An option may be
+// declared several times, so it is all the values of a name that are compared.
+func (m *merger) checkFileOptions() {
+	a_order, a_opts := fileOptions(m.a)
+	_, b_opts := fileOptions(m.b)
+	for _, key := range a_order {
+		as, bs := a_opts[key], b_opts[key]
+		if len(bs) == 0 {
+			continue
+		}
+		same := len(as) == len(bs)
+		for i := 0; same && i < len(as); i++ {
+			same = canonical(m.a, as[i].Val) == canonical(m.b, bs[i].Val)
+		}
+		if !same {
+			m.conflict("option-value", "<file> option "+key, fmt.Sprintf("base %s, overlay %s; the overlay's is kept", valuesText(m.a, as), valuesText(m.b, bs)), m.a, as[0])
+		}
+	}
+}
+
+// fileOptions indexes f's file-level options by name, keeping the order names
+// first appear in.
+func fileOptions(f *protoast.File) ([]string, map[string][]*ast.OptionNode) {
+	var order []string
+	opts := map[string][]*ast.OptionNode{}
+	for _, d := range f.Node.Decls {
+		if o, ok := d.(*ast.OptionNode); ok {
+			key := optionKey(f, o)
+			if _, seen := opts[key]; !seen {
+				order = append(order, key)
+			}
+			opts[key] = append(opts[key], o)
+		}
+	}
+	return order, opts
+}
+
+func valuesText(f *protoast.File, opts []*ast.OptionNode) string {
+	vals := make([]string, 0, len(opts))
+	for _, o := range opts {
+		vals = append(vals, f.Text(o.Val))
+	}
+	return strings.Join(vals, ", ")
 }
 
 // unionImports collects the imports of a then b, one for each path, in

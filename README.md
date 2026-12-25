@@ -95,11 +95,27 @@ Services are emitted first, then messages/enums in dependency order:
 
 ## Flags
 
-| Flag        | Meaning                                                                                                                                                                                                      |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `-o <path>` | write output to a file (default: stdout)                                                                                                                                                                     |
-| `-strict`   | fail (with `file:line`) on an incompatible redefinition — a field number reused with a different name/type, or an edition mismatch — instead of letting the overlay win (explicit `_` overrides are allowed) |
-| `-compact`  | use the formatter's dynamic layout (short bodies inline) instead of the default `buf`-style layout                                                                                                           |
+| Flag        | Meaning                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------ |
+| `-o <path>` | write output to a file (default: stdout)                                                                     |
+| `-strict`   | fail, with a `file:line` for each, where the overlay redefines a base element or is partly left out (see below) |
+| `-compact`  | use the formatter's dynamic layout (short bodies inline) instead of the default `buf`-style layout           |
+
+### What `-strict` reports
+
+| Kind                                                | Reported when                                                                                                                                                                                  |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `field-renamed`, `field-renumbered`, `field-retyped` | the overlay gives a field, map fields included, another name, number or type                                                                                                                  |
+| `rpc-signature`                                     | the overlay gives an rpc another request, response or `stream`                                                                                                                                 |
+| `option-value`                                      | both set an option to different values: on the file (the overlay's is used), or on a message, enum, oneof or service (the base's is)                                                           |
+| `edition`                                           | the two declare different editions or syntaxes                                                                                                                                                 |
+| `declaration-kind`                                  | a top-level message is an enum in the overlay, or the reverse; the overlay's is left out                                                                                                       |
+| `dropped`                                           | the overlay puts a `reserved`, `extensions`, group or nested `extend` in something the base declares too, and it is left out; one that says no more than the base already does is not reported |
+
+An explicit `_` override is allowed. So are the differences the merge settles as
+described above and that are none of these: an enum value's number, a field's
+label and options, an rpc's options, and `package`. Without `-strict` none of
+the table is an error, and the output is the same either way.
 
 ## How it works
 
@@ -117,9 +133,10 @@ Services are emitted first, then messages/enums in dependency order:
 Each scenario lives in `testdata/<case>/` as three files you can read:
 `a.proto` (base), `b.proto` (overlay), and `want.proto` (expected merged
 output), or `want.err` where the merge is refused (the expected error; create it
-empty for a new case). `go test ./...` merges every case and checks it against
-its `want.proto` (and that the result parses and is idempotent) or `want.err`.
-After an intentional behavior change, regenerate the goldens and review the
+empty for a new case). A case `-strict` fails has what it says in `want.strict`.
+`go test ./...` merges every case and checks it against its `want.proto` (and
+that the result parses and is idempotent) or `want.err`, and `-strict` against
+`want.strict`, or against saying nothing where there is none. After an intentional behavior change, regenerate the goldens and review the
 diff:
 
 ```shell
@@ -133,7 +150,8 @@ go test ./internal/merge -update
 - `extend` blocks and extension ranges are passed through from the base but not
   deep-merged: two `extend` blocks that share only some of their fields are both
   kept, and declare those twice. A base-only `reserved` is kept but overlay
-  `reserved` is not unioned.
+  `reserved` is not unioned. The same goes for an overlay's groups and nested
+  `extend` blocks in a message the base declares. `-strict` reports each.
 - Field matching is scoped: an overlay top-level field is matched against base
   top-level fields, and overlay `oneof` entries against the matching base
   `oneof`. An overlay field that targets a base field living inside a `oneof`

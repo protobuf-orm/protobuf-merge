@@ -1,0 +1,12 @@
+// A group in a message or oneof base declares too is not carried over.
+message M {
+  optional group Same = 1 { optional int32 v = 1; }
+  optional group G = 5 {
+    optional int32 v = 1;
+  }
+  oneof k {
+    group H = 6 {
+      optional int32 w = 1;
+    }
+  }
+}

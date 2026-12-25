@@ -10,10 +10,10 @@ import (
 	"github.com/protobuf-orm/protobuf-merge/internal/protoast"
 )
 
-// Run `go test ./internal/merge -update` to (re)generate the want.proto and
-// want.err golden files after an intentional behavior change, then review the
-// diff.
-var update = flag.Bool("update", false, "regenerate testdata want.proto and want.err golden files")
+// Run `go test ./internal/merge -update` to (re)generate the want.proto,
+// want.err and want.strict golden files after an intentional behavior change,
+// then review the diff.
+var update = flag.Bool("update", false, "regenerate testdata want.proto, want.err and want.strict golden files")
 
 const testdataDir = "../../testdata"
 
@@ -156,6 +156,55 @@ func TestImportedRPCTypeNotRedefined(t *testing.T) {
 		if strings.Contains(got, redef) {
 			t.Errorf("imported type was redefined (%q):\n%s", redef, got)
 		}
+	}
+}
+
+// TestStrictReports holds every case to what -strict says of it: the conflicts
+// in its want.strict, or nothing where it has none. Where it says nothing the
+// output is the same as without it.
+func TestStrictReports(t *testing.T) {
+	for _, name := range caseNames(t) {
+		if _, refused := wantRefusal(t, name); refused {
+			continue // TestGolden's
+		}
+		t.Run(name, func(t *testing.T) {
+			a, b := readCase(t, name)
+			out, err := Merge("a.proto", a, "b.proto", b, Options{Strict: true})
+			got := ""
+			if err != nil {
+				got = err.Error() + "\n"
+			}
+
+			path := casePath(name, "want.strict")
+			if *update {
+				if got == "" {
+					if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+						t.Fatal(err)
+					}
+				} else if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+
+			want, read_err := os.ReadFile(path)
+			if read_err != nil && !os.IsNotExist(read_err) {
+				t.Fatal(read_err)
+			}
+			if got != string(want) {
+				t.Errorf("-strict != want.strict\n--- got ---\n%s\n--- want ---\n%s", got, want)
+			}
+			if err != nil {
+				return
+			}
+			plain, err := Merge("a.proto", a, "b.proto", b, Options{})
+			if err != nil {
+				t.Fatalf("Merge: %v", err)
+			}
+			if string(out) != string(plain) {
+				t.Errorf("-strict changed the output\n--- strict ---\n%s\n--- plain ---\n%s", out, plain)
+			}
+		})
 	}
 }
 
