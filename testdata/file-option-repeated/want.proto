@@ -6,6 +6,8 @@ import "google/protobuf/descriptor.proto";
 option go_package = "example.com/a";
 option (base_only) = 1;
 option (base_only) = 2;
+// A repeated option keeps every value it has. Where both files set it the
+// overlay's are the ones kept, all of them, and base's are not added to them.
 option (both) = 3;
 option (both) = 4;
 option (overlay_only) = 5;

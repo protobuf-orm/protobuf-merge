@@ -1,0 +1,24 @@
+// Copyright of the base.
+// Why this edition.
+edition = "2023"; // edition, trailing
+// What the package is.
+package sample; // package, trailing
+
+// Why any is needed.
+import public "google/protobuf/any.proto";
+// Why empty is needed.
+import "google/protobuf/empty.proto"; // empty, trailing
+// Why a timestamp is needed.
+import "google/protobuf/timestamp.proto"; // timestamp, trailing
+
+// Where the Go goes.
+option go_package = "example.com/a"; // go_package, trailing
+// The overlay's reason.
+option java_package = "com.example.b"; // java_package, trailing
+
+// A message.
+message M {
+  google.protobuf.Empty e = 1;
+  google.protobuf.Any a = 2;
+  google.protobuf.Timestamp at = 3;
+}

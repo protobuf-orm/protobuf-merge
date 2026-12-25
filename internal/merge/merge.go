@@ -151,15 +151,15 @@ func position(f *protoast.File, n ast.Node) string {
 // file assembles the whole merged file.
 func (m *merger) file() string {
 	var head strings.Builder
-	if s := firstNonEmpty(syntaxText(m.a), syntaxText(m.b)); s != "" {
-		head.WriteString(s)
+	if f, n := firstNode(m, editionNode); n != nil {
+		head.WriteString(f.LeadingAndText(n))
 		head.WriteString("\n")
 	}
 	if m.b.Node.Edition != nil || m.b.Node.Syntax != nil {
 		m.checkEdition()
 	}
-	if p := firstNonEmpty(packageText(m.a), packageText(m.b)); p != "" {
-		head.WriteString(p)
+	if f, n := firstNode(m, packageNode); n != nil {
+		head.WriteString(f.LeadingAndText(n))
 		head.WriteString("\n")
 	}
 	for _, imp := range unionImports(m.a, m.b) {
@@ -1245,21 +1245,20 @@ func matchField(by_num map[uint64]ast.Node, by_name map[string]ast.Node, consume
 	return nil, false
 }
 
-func firstNonEmpty(ss ...string) string {
-	for _, s := range ss {
-		if s != "" {
-			return s
+// firstNode is the node of finds in the base, or in the overlay when the base
+// has none, with the file it is in; nil when neither has one.
+func firstNode(m *merger, of func(*protoast.File) ast.Node) (*protoast.File, ast.Node) {
+	for _, f := range []*protoast.File{m.a, m.b} {
+		if n := of(f); n != nil {
+			return f, n
 		}
 	}
-	return ""
+	return nil, nil
 }
 
 func syntaxText(f *protoast.File) string {
-	if f.Node.Edition != nil {
-		return f.Text(f.Node.Edition)
-	}
-	if f.Node.Syntax != nil {
-		return f.Text(f.Node.Syntax)
+	if n := editionNode(f); n != nil {
+		return f.Text(n)
 	}
 	return ""
 }
@@ -1275,20 +1274,25 @@ func syntaxValue(f *protoast.File) string {
 	return ""
 }
 
+// editionNode is f's edition or syntax statement, or nil.
 func editionNode(f *protoast.File) ast.Node {
 	if f.Node.Edition != nil {
 		return f.Node.Edition
 	}
-	return f.Node.Syntax
+	if f.Node.Syntax != nil {
+		return f.Node.Syntax
+	}
+	return nil
 }
 
-func packageText(f *protoast.File) string {
+// packageNode is f's package statement, or nil.
+func packageNode(f *protoast.File) ast.Node {
 	for _, d := range f.Node.Decls {
 		if p, ok := d.(*ast.PackageNode); ok {
-			return f.Text(p)
+			return p
 		}
 	}
-	return ""
+	return nil
 }
 
 // optionKey identifies an option by its name (e.g. "go_package"), falling back
@@ -1545,7 +1549,7 @@ func (m *merger) unionOptions() []string {
 			opts = opts[len(opts)-1:]
 		}
 		for _, o := range opts {
-			out = append(out, f.Text(o))
+			out = append(out, f.LeadingAndText(o))
 		}
 	}
 	for _, key := range a_order {
@@ -1615,7 +1619,8 @@ func valuesText(f *protoast.File, opts []*ast.OptionNode) string {
 // A path is imported once however often it is said, since a compiler refuses
 // the second. Where a path is imported in two ways the one that gives more is
 // kept: `import public` gives its importers the path as well, and a plain
-// import lets names be used that `weak` and `option` do not.
+// import lets names be used that `weak` and `option` do not. The one kept brings
+// its comments, or has those of the one it took the place of if it has none.
 func unionImports(a, b *protoast.File) []string {
 	gives := func(n *ast.ImportNode) int {
 		switch {
@@ -1629,8 +1634,9 @@ func unionImports(a, b *protoast.File) []string {
 	}
 
 	type entry struct {
-		node *ast.ImportNode
-		text string
+		node              *ast.ImportNode
+		leading, trailing string // comments
+		text              string
 	}
 	at := map[string]int{}
 	var kept []entry
@@ -1640,20 +1646,28 @@ func unionImports(a, b *protoast.File) []string {
 			if !ok {
 				continue
 			}
+			e := entry{n, f.Leading(n), f.Trailing(n), f.Text(n)}
 			path := n.Name.AsString()
 			i, seen := at[path]
 			if !seen {
 				at[path] = len(kept)
-				kept = append(kept, entry{n, f.Text(n)})
+				kept = append(kept, e)
 			} else if gives(n) > gives(kept[i].node) {
-				kept[i] = entry{n, f.Text(n)}
+				if e.leading == "" && e.trailing == "" {
+					e.leading, e.trailing = kept[i].leading, kept[i].trailing
+				}
+				kept[i] = e
 			}
 		}
 	}
 
 	out := make([]string, 0, len(kept))
 	for _, e := range kept {
-		out = append(out, e.text)
+		s := e.leading + e.text
+		if e.trailing != "" {
+			s += " " + e.trailing
+		}
+		out = append(out, s)
 	}
 	return out
 }

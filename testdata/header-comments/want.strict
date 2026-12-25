@@ -1,0 +1,2 @@
+merge: 1 strict conflict(s):
+  - option-value: <file> option java_package (base "com.example.a", overlay "com.example.b"; the overlay's is kept) at a.proto:17:1

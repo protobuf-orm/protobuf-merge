@@ -1,0 +1,13 @@
+// The overlay's word on the syntax is not taken, and neither is this.
+edition = "2023";
+
+import public "google/protobuf/any.proto";
+// Why a timestamp is needed.
+import "google/protobuf/timestamp.proto"; // timestamp, trailing
+
+// The overlay's reason.
+option java_package = "com.example.b"; // java_package, trailing
+
+message M {
+  google.protobuf.Timestamp at = 3;
+}

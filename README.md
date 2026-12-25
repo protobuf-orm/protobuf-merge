@@ -30,7 +30,7 @@ on top:
 | file options                | name              | unioned; the overlay wins, with every value where it repeats the option        |
 | top-level `extend`          | whole block       | overlay's appended, except one identical to a block of the base                |
 | option on a message, enum, oneof or service | name | overlay-only are appended; one both declare is **merged** when both values are message literals (see below), and otherwise keeps the base's |
-| comments                    | —                 | leading and trailing comments are preserved, except on the header (see Limitations) |
+| comments                    | —                 | leading and trailing comments are preserved                                    |
 
 The overlay may be an **incomplete fragment**: it need not declare a header and
 may reference types it doesn't define.
@@ -172,8 +172,9 @@ go test ./internal/merge -update
   entries appended. Comments the overlay puts on a field the base already sets
   are not carried over. The trailing comment on an element's own closing `}`
   line is not carried over.
-- Comments on the header are not carried over: those on the edition or syntax
-  line, `package`, imports and file options.
+- A header statement both files have is written once, with the comments of the
+  side it is taken from: the base's edition or syntax line, `package` and
+  imports, and the overlay's file options.
 - Inputs must be valid for the resulting edition. Overlaying constructs that are
   invalid under the base's edition (e.g. proto2 `required` onto an `edition`
   file, or string `reserved` names under editions) is reported as a format
