@@ -1,0 +1,8 @@
+// `(stream _)` streams base's message, and `(_)` keeps base's side as it is, its
+// `stream` included.
+service FooService {
+  rpc Pull(_) returns (stream _);
+  rpc Push(stream _) returns (_);
+  rpc Sync(_) returns (_);
+  rpc Both(stream _) returns (stream _);
+}

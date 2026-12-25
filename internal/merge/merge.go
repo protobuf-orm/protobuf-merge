@@ -1042,10 +1042,15 @@ func (m *merger) mergeRPC(a, b *ast.RPCNode) string {
 }
 
 // rpcSide returns the source text of the chosen request/response type node: the
-// base side when the overlay used `_`, otherwise the overlay side.
+// base side when the overlay used `_`, otherwise the overlay side. `_` stands
+// for the base's message and keeps its `stream`; an overlay that writes
+// `(stream _)` asks for one, and gets it where the base has none.
 func (m *merger) rpcSide(a_type, b_type *ast.RPCTypeNode) string {
 	if b_type != nil && b_type.MessageType != nil && m.b.Text(b_type.MessageType) == "_" {
 		if a_type != nil {
+			if b_type.Stream != nil && a_type.Stream == nil {
+				return m.a.TextReplacing(a_type, a_type.MessageType, "stream "+m.a.Text(a_type.MessageType))
+			}
 			return m.a.Text(a_type)
 		}
 	}

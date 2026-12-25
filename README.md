@@ -59,7 +59,8 @@ the rest:
 
 - **rpc** — `rpc Get(_) returns (GetResponseV2);` keeps the base request type and
   changes only the response (and vice-versa). This lets you tweak one side of an
-  existing rpc without restating the other.
+  existing rpc without restating the other. A base `stream` is kept with the type;
+  `(stream _)` adds one to a side that has none.
 - **field** — `int64 _ = 2;` keeps the base field's *name* for tag 2 and changes
   only its type/options. (The field is matched to the base by number.)
 
