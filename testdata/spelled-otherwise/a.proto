@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package sample.v1;
+
+import "google/protobuf/empty.proto";
+
+option go_package = "example.com/a";
+
+service FooService {
+  rpc Get(Foo) returns (google.protobuf.Empty);
+}
+
+message Foo {
+  option deprecated_legacy_json_field_conflicts = false;
+  message Inner {}
+  Inner inner = 1;
+  Foo foo = 2;
+  map<string, Foo> foos = 3;
+  google.protobuf.Empty empty = 4;
+}

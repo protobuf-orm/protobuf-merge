@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package sample;
+
+message Foo {}
+
+message M {
+  message Foo {}
+  Foo nested = 1;
+  Foo kept = 2;
+}

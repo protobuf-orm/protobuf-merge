@@ -1,0 +1,3 @@
+merge: 2 strict conflict(s):
+  - edition: <file> ("syntax = \"proto3\";" vs "edition = \"2023\";") at a.proto:1:1
+  - field-retyped: nested (type Foo -> .sample.Foo) at a.proto:9:3

@@ -43,6 +43,9 @@ type Options struct {
 	//     that says no more than the base does already loses nothing and is not
 	//     reported.
 	//
+	// Names, types and values are compared by what they say, so `Foo` and
+	// `.pkg.Foo`, or `"x"` and `'x'`, are no difference.
+	//
 	// A field or rpc overridden with the `_` placeholder is meant to differ and
 	// is not reported. Nor are differences the merge is documented to settle
 	// and that are none of the above: an enum value's number, a field's label
@@ -126,6 +129,8 @@ type merger struct {
 	// collisions are the names and numbers two elements of the merged file both
 	// claim. Unlike a conflict, which one side wins, they fail every merge.
 	collisions []string
+	// declared is what declaredTypes answers, once it has been asked.
+	declared map[string]bool
 }
 
 func (m *merger) conflict(kind, name, detail string, f *protoast.File, n ast.Node) {
@@ -492,7 +497,7 @@ func (m *merger) message(path string, a, b *ast.MessageNode) string {
 		case *ast.FieldNode:
 			if bel, ok := matchField(b_field_num, b_field_name, consumed, n.Tag, n.Name); ok {
 				consumed[bel] = true
-				m.checkField(n, bel)
+				m.checkField(path, n, bel)
 				fields.element(m.b, bel, name(n.Name))
 				emit(m.overrideField(name(n.Name), bel))
 			} else {
@@ -502,7 +507,7 @@ func (m *merger) message(path string, a, b *ast.MessageNode) string {
 		case *ast.MapFieldNode:
 			if bel, ok := matchField(b_field_num, b_field_name, consumed, n.Tag, n.Name); ok {
 				consumed[bel] = true
-				m.checkField(n, bel)
+				m.checkField(path, n, bel)
 				fields.element(m.b, bel, name(n.Name))
 				emit(m.overrideField(name(n.Name), bel))
 			} else {
@@ -581,7 +586,7 @@ func (m *merger) oneof(a, b *ast.OneofNode, fields *claims) string {
 		if f, ok := el.(*ast.FieldNode); ok {
 			if bel, ok := matchField(b_field_num, b_field_name, consumed, f.Tag, f.Name); ok {
 				consumed[bel] = true
-				m.checkField(f, bel)
+				m.checkField(fields.path, f, bel)
 				fields.element(m.b, bel, name(f.Name))
 				emit(m.overrideField(name(f.Name), bel))
 				continue
@@ -801,8 +806,8 @@ func (m *merger) allowsAlias(a, b *ast.EnumNode) bool {
 
 // checkField reports a field, or a map field, that the overlay's bn overrides
 // with another name, number or type. A map against a plain field is another type
-// like any other.
-func (m *merger) checkField(an, bn ast.Node) {
+// like any other. path is the message's; see message.
+func (m *merger) checkField(path string, an, bn ast.Node) {
 	a, a_ok := fieldOf(m.a, an)
 	b, b_ok := fieldOf(m.b, bn)
 	if !a_ok || !b_ok {
@@ -818,7 +823,7 @@ func (m *merger) checkField(an, bn ast.Node) {
 	case a.number != b.number && a.name == b.name:
 		m.conflict("field-renumbered", a.name, fmt.Sprintf("%q renumbered %d -> %d", a.name, a.number, b.number), m.a, an)
 	case a.number == b.number && a.name == b.name:
-		if a.typ != b.typ {
+		if a.typ.key != b.typ.key || !m.sameType(path, a.typ.value, b.typ.value) {
 			m.conflict("field-retyped", a.name, fmt.Sprintf("type %s -> %s", a.typ, b.typ), m.a, an)
 		}
 	}
@@ -869,7 +874,7 @@ func (m *merger) checkRPC(svc string, a, b *ast.RPCNode) {
 			continue
 		}
 		at, bt := m.aTypeName(side.a), m.bTypeName(side.b)
-		if at == bt && (side.a.Stream != nil) == (side.b.Stream != nil) {
+		if m.sameType("", at, bt) && (side.a.Stream != nil) == (side.b.Stream != nil) {
 			continue
 		}
 		m.conflict("rpc-signature", svc+"."+name(a.Name), fmt.Sprintf("%s %s -> %s", side.what, m.a.Text(side.a), m.b.Text(side.b)), m.a, a)
@@ -1054,10 +1059,135 @@ func (m *merger) rpcSide(a_type, b_type *ast.RPCTypeNode) string {
 }
 
 func (m *merger) checkEdition() {
-	as, bs := firstNonEmpty(syntaxText(m.a)), firstNonEmpty(syntaxText(m.b))
+	as, bs := syntaxValue(m.a), syntaxValue(m.b)
 	if as != "" && bs != "" && as != bs {
-		m.conflict("edition", "<file>", fmt.Sprintf("%q vs %q", as, bs), m.b, editionNode(m.b))
+		m.conflict("edition", "<file>", fmt.Sprintf("%q vs %q", syntaxText(m.a), syntaxText(m.b)), m.a, editionNode(m.a))
 	}
+}
+
+// sameType reports whether type references a and b, both written in the message
+// at path ("" for the top of the file), may name one type.
+//
+// The inputs are parsed and not linked, so an imported name cannot be looked up
+// and `Foo` may be of the file's package or of one it is in. A name that either
+// file declares is known, and is found as a compiler finds it, from the inside
+// out. For any other, two that some reading makes the same are taken to be:
+// `Foo` and `.pkg.Foo` in package pkg are far likelier two spellings of one
+// type than two types.
+func (m *merger) sameType(path, a, b string) bool {
+	if a == b {
+		return true
+	}
+	bs := map[string]bool{}
+	for _, r := range m.readings(path, b) {
+		bs[r] = true
+	}
+	for _, r := range m.readings(path, a) {
+		if bs[r] {
+			return true
+		}
+	}
+	return false
+}
+
+// readings are the full names type reference ref may stand for; see sameType.
+func (m *merger) readings(path, ref string) []string {
+	if full, ok := strings.CutPrefix(ref, "."); ok {
+		return []string{full}
+	}
+	if scalars[ref] {
+		// Not a name at all: `.string` is a message and `string` is not.
+		return []string{"scalar " + ref}
+	}
+
+	pkg := m.packageName()
+	head, _, _ := strings.Cut(ref, ".")
+	for scope := joinName(pkg, path); ; scope = parentName(scope) {
+		if m.declaredTypes()[joinName(scope, head)] {
+			return []string{joinName(scope, ref)}
+		}
+		if scope == "" {
+			break
+		}
+	}
+
+	// Imported, so in no message of this file.
+	var out []string
+	for scope := pkg; ; scope = parentName(scope) {
+		out = append(out, joinName(scope, ref))
+		if scope == "" {
+			return out
+		}
+	}
+}
+
+// declaredTypes are the full names of the messages, groups and enums either
+// file declares.
+func (m *merger) declaredTypes() map[string]bool {
+	if m.declared != nil {
+		return m.declared
+	}
+	m.declared = map[string]bool{}
+	var walk func(scope string, n ast.Node)
+	walk = func(scope string, n ast.Node) {
+		switch n := n.(type) {
+		case *ast.EnumNode:
+			m.declared[joinName(scope, name(n.Name))] = true
+		case *ast.OneofNode:
+			for _, el := range n.Decls {
+				walk(scope, el)
+			}
+		case *ast.GroupNode:
+			full := joinName(scope, name(n.Name))
+			m.declared[full] = true
+			for _, el := range n.Decls {
+				walk(full, el)
+			}
+		case *ast.MessageNode:
+			full := joinName(scope, name(n.Name))
+			m.declared[full] = true
+			for _, el := range n.Decls {
+				walk(full, el)
+			}
+		}
+	}
+	for _, f := range []*protoast.File{m.a, m.b} {
+		for _, d := range f.Node.Decls {
+			walk(m.packageName(), d)
+		}
+	}
+	return m.declared
+}
+
+// packageName is the package of the merged file.
+func (m *merger) packageName() string {
+	for _, f := range []*protoast.File{m.a, m.b} {
+		for _, d := range f.Node.Decls {
+			if p, ok := d.(*ast.PackageNode); ok {
+				return string(p.Name.AsIdentifier())
+			}
+		}
+	}
+	return ""
+}
+
+var scalars = map[string]bool{
+	"double": true, "float": true, "bool": true, "string": true, "bytes": true,
+	"int32": true, "int64": true, "uint32": true, "uint64": true, "sint32": true, "sint64": true,
+	"fixed32": true, "fixed64": true, "sfixed32": true, "sfixed64": true,
+}
+
+// joinName is nm in scope, either of which may be "".
+func joinName(scope, nm string) string {
+	if scope == "" || nm == "" {
+		return scope + nm
+	}
+	return scope + "." + nm
+}
+
+// parentName is the scope nm is in, "" for the outermost.
+func parentName(nm string) string {
+	return nm[:max(strings.LastIndexByte(nm, '.'), 0)]
 }
 
 // --- small helpers ---
@@ -1125,6 +1255,17 @@ func syntaxText(f *protoast.File) string {
 	}
 	if f.Node.Syntax != nil {
 		return f.Text(f.Node.Syntax)
+	}
+	return ""
+}
+
+// syntaxValue is what syntaxText says, however it is spaced or quoted.
+func syntaxValue(f *protoast.File) string {
+	if f.Node.Edition != nil {
+		return "edition " + f.Node.Edition.Edition.AsString()
+	}
+	if f.Node.Syntax != nil {
+		return "syntax " + f.Node.Syntax.Syntax.AsString()
 	}
 	return ""
 }
@@ -1310,9 +1451,21 @@ func (m *merger) mergeList(field string, as, bs []*ast.MessageFieldNode) string 
 // checkValue reports an option value both sides set differently; A's is the
 // one kept.
 func (m *merger) checkValue(name string, a, b ast.ValueNode) {
-	if av, bv := canonical(m.a, a), canonical(m.b, b); av != bv {
+	if !m.sameValue(a, b) {
 		m.conflict("option-value", name, fmt.Sprintf("base %s, overlay %s; the base's is kept", m.a.Text(a), m.b.Text(b)), m.a, a)
 	}
+}
+
+// sameValue reports whether a and b say the same thing. A string is what it
+// spells, whichever quotes it is in; canonical, which decides what entries of a
+// list are written, compares those as text.
+func (m *merger) sameValue(a, b ast.ValueNode) bool {
+	as, a_ok := a.(ast.StringValueNode)
+	bs, b_ok := b.(ast.StringValueNode)
+	if a_ok && b_ok {
+		return as.AsString() == bs.AsString()
+	}
+	return canonical(m.a, a) == canonical(m.b, b)
 }
 
 // literalFields indexes a message literal's fields by name, keeping the order
@@ -1407,7 +1560,7 @@ func (m *merger) checkFileOptions() {
 		}
 		same := len(as) == len(bs)
 		for i := 0; same && i < len(as); i++ {
-			same = canonical(m.a, as[i].Val) == canonical(m.b, bs[i].Val)
+			same = m.sameValue(as[i].Val, bs[i].Val)
 		}
 		if !same {
 			m.conflict("option-value", "<file> option "+key, fmt.Sprintf("base %s, overlay %s; the overlay's is kept", valuesText(m.a, as), valuesText(m.b, bs)), m.a, as[0])

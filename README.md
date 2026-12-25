@@ -112,6 +112,10 @@ Services are emitted first, then messages/enums in dependency order:
 | `declaration-kind`                                  | a top-level message is an enum in the overlay, or the reverse; the overlay's is left out                                                                                                       |
 | `dropped`                                           | the overlay puts a `reserved`, `extensions`, group or nested `extend` in something the base declares too, and it is left out; one that says no more than the base already does is not reported |
 
+Names, types and values are compared by what they say, not how they are spelled:
+`Foo` and `.pkg.Foo`, or `"x"` and `'x'`, are no difference. The inputs are not
+linked, so two spellings of an imported type that may be one are taken to be.
+
 An explicit `_` override is allowed. So are the differences the merge settles as
 described above and that are none of these: an enum value's number, a field's
 label and options, an rpc's options, and `package`. Without `-strict` none of

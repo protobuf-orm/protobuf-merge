@@ -1,0 +1,8 @@
+// `Foo` in M is M's own, so the package's is another type of the same name. The
+// syntax is another too, and is reported where base has it.
+edition = "2023";
+
+message M {
+  .sample.Foo nested = 1;
+  .sample.M.Foo kept = 2;
+}
