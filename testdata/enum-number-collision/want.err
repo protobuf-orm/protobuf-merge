@@ -1,0 +1,2 @@
+merge: 1 name(s) or number(s) taken twice:
+  - E: enum value number 1 is taken by both "A" (a.proto:7:3) and "B" (b.proto:4:3); give one of them another number

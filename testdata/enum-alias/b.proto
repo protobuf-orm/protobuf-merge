@@ -1,0 +1,5 @@
+// With `allow_alias`, here from the overlay, two names may share a number.
+enum E {
+  option allow_alias = true;
+  B = 1;
+}

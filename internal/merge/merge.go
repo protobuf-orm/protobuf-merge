@@ -47,7 +47,13 @@ func Merge(a_name string, a []byte, b_name string, b []byte, opts Options) ([]by
 		return nil, err
 	}
 
-	assembled, conflicts := build(af, bf, opts)
+	assembled, conflicts, collisions := build(af, bf, opts)
+	if len(collisions) > 0 {
+		// Not a matter of -strict: there is no side to let win. Whichever
+		// claimant were dropped, a field somebody declared would be gone with
+		// nothing said, and with both kept the output does not compile.
+		return nil, fmt.Errorf("merge: %d name(s) or number(s) taken twice:\n  - %s", len(collisions), strings.Join(collisions, "\n  - "))
+	}
 	if opts.Strict && len(conflicts) > 0 {
 		var sb strings.Builder
 		sb.WriteString(fmt.Sprintf("merge: %d strict conflict(s):", len(conflicts)))
@@ -84,26 +90,35 @@ func (c Conflict) String() string {
 }
 
 // build merges b onto a and returns assembled (unformatted) merged source plus
-// any conflicts detected. The result must be run through the formatter.
-func build(a, b *protoast.File, opts Options) (string, []Conflict) {
+// any conflicts detected, and any collisions, with which the source does not
+// compile. The result must be run through the formatter.
+func build(a, b *protoast.File, opts Options) (string, []Conflict, []string) {
 	m := &merger{a: a, b: b, opts: opts}
-	return m.file(), m.conflicts
+	return m.file(), m.conflicts, m.collisions
 }
 
 type merger struct {
 	a, b      *protoast.File
 	opts      Options
 	conflicts []Conflict
+	// collisions are the names and numbers two elements of the merged file both
+	// claim. Unlike a conflict, which one side wins, they fail every merge.
+	collisions []string
 }
 
 func (m *merger) conflict(kind, name, detail string, f *protoast.File, n ast.Node) {
-	p := f.Node.NodeInfo(n).Start()
 	m.conflicts = append(m.conflicts, Conflict{
 		Kind:   kind,
 		Name:   name,
 		Detail: detail,
-		Pos:    fmt.Sprintf("%s:%d:%d", p.Filename, p.Line, p.Col),
+		Pos:    position(f, n),
 	})
+}
+
+// position is where n starts, as file:line:col.
+func position(f *protoast.File, n ast.Node) string {
+	p := f.Node.NodeInfo(n).Start()
+	return fmt.Sprintf("%s:%d:%d", p.Filename, p.Line, p.Col)
 }
 
 // file assembles the whole merged file.
@@ -120,7 +135,7 @@ func (m *merger) file() string {
 		head.WriteString(p)
 		head.WriteString("\n")
 	}
-	for _, imp := range unionTopLevel[*ast.ImportNode](m.a, m.b) {
+	for _, imp := range unionImports(m.a, m.b) {
 		head.WriteString(imp)
 		head.WriteString("\n")
 	}
@@ -157,7 +172,9 @@ type regEntry struct {
 //     it references; then
 //   - any remaining overlay-only messages/enums, likewise.
 //
-// Extend blocks are appended last (base, then overlay-only).
+// Extend blocks are appended last: the base's, then the overlay's that the base
+// does not have already. A block is had already when it says the same thing
+// whole; two blocks that share only some of their fields are both kept.
 func (m *merger) topLevel() []string {
 	b_msg := map[string]*ast.MessageNode{}
 	b_enum := map[string]*ast.EnumNode{}
@@ -189,6 +206,7 @@ func (m *merger) topLevel() []string {
 
 	consumed := map[ast.Node]bool{}
 	var svc_blocks, extend_blocks []string
+	a_extends := map[string]bool{}
 	var rpc_pairs [][2]string
 
 	for _, d := range m.a.Node.Decls {
@@ -198,7 +216,7 @@ func (m *merger) topLevel() []string {
 			if bn, ok := b_msg[nm]; ok {
 				consumed[bn] = true
 				refs := append(referencedNames(m.a, n), referencedNames(m.b, bn)...)
-				addEntry(nm, m.message(n, bn), refs, false)
+				addEntry(nm, m.message(nm, n, bn), refs, false)
 			} else {
 				addEntry(nm, m.a.LeadingAndText(n), referencedNames(m.a, n), false)
 			}
@@ -206,7 +224,7 @@ func (m *merger) topLevel() []string {
 			nm := name(n.Name)
 			if bn, ok := b_enum[nm]; ok {
 				consumed[bn] = true
-				addEntry(nm, m.enum(n, bn), nil, false)
+				addEntry(nm, m.enum(nm, n, bn), nil, false)
 			} else {
 				addEntry(nm, m.a.LeadingAndText(n), nil, false)
 			}
@@ -220,6 +238,7 @@ func (m *merger) topLevel() []string {
 				rpc_pairs = append(rpc_pairs, m.rpcPairs(n, nil)...)
 			}
 		case *ast.ExtendNode:
+			a_extends[tokens(m.a, n)] = true
 			extend_blocks = append(extend_blocks, m.a.LeadingAndText(n))
 		}
 	}
@@ -236,6 +255,9 @@ func (m *merger) topLevel() []string {
 			svc_blocks = append(svc_blocks, m.b.LeadingAndText(n))
 			rpc_pairs = append(rpc_pairs, m.rpcPairs(nil, n)...)
 		case *ast.ExtendNode:
+			if a_extends[tokens(m.b, n)] {
+				continue
+			}
 			extend_blocks = append(extend_blocks, m.b.LeadingAndText(n))
 		}
 	}
@@ -399,8 +421,9 @@ func (m *merger) rpcTypeName(a_type, b_type *ast.RPCTypeNode) string {
 	return m.aTypeName(a_type)
 }
 
-// message merges B's message body onto A's.
-func (m *merger) message(a, b *ast.MessageNode) string {
+// message merges B's message body onto A's. path is the message's name with
+// those of the messages it is nested in.
+func (m *merger) message(path string, a, b *ast.MessageNode) string {
 	b_field_num, b_field_name := map[uint64]ast.Node{}, map[string]ast.Node{}
 	b_oneof := map[string]*ast.OneofNode{}
 	b_msg := map[string]*ast.MessageNode{}
@@ -424,6 +447,7 @@ func (m *merger) message(a, b *ast.MessageNode) string {
 	var body strings.Builder
 	emit := func(s string) { body.WriteString("\n"); body.WriteString(s) }
 	b_opts := optionsOf(m.b, b.Decls)
+	fields := m.claims(path, "field")
 
 	for _, el := range a.Decls {
 		if s, ok := m.overlayOption(name(a.Name), el, b_opts, consumed); ok {
@@ -435,40 +459,46 @@ func (m *merger) message(a, b *ast.MessageNode) string {
 			if bel, ok := matchField(b_field_num, b_field_name, consumed, n.Tag, n.Name); ok {
 				consumed[bel] = true
 				m.checkField(n, bel)
+				fields.element(m.b, bel, name(n.Name))
 				emit(m.overrideField(name(n.Name), bel))
 			} else {
+				fields.element(m.a, n, "")
 				emit(m.a.LeadingAndText(n))
 			}
 		case *ast.MapFieldNode:
 			if bel, ok := matchField(b_field_num, b_field_name, consumed, n.Tag, n.Name); ok {
 				consumed[bel] = true
+				fields.element(m.b, bel, name(n.Name))
 				emit(m.overrideField(name(n.Name), bel))
 			} else {
+				fields.element(m.a, n, "")
 				emit(m.a.LeadingAndText(n))
 			}
 		case *ast.OneofNode:
 			if bn, ok := b_oneof[name(n.Name)]; ok {
 				consumed[bn] = true
-				emit(m.oneof(n, bn))
+				emit(m.oneof(n, bn, fields))
 			} else {
+				fields.element(m.a, n, "")
 				emit(m.a.LeadingAndText(n))
 			}
 		case *ast.MessageNode:
 			if bn, ok := b_msg[name(n.Name)]; ok {
 				consumed[bn] = true
-				emit(m.message(n, bn))
+				emit(m.message(path+"."+name(n.Name), n, bn))
 			} else {
 				emit(m.a.LeadingAndText(n))
 			}
 		case *ast.EnumNode:
 			if bn, ok := b_enum[name(n.Name)]; ok {
 				consumed[bn] = true
-				emit(m.enum(n, bn))
+				emit(m.enum(path+"."+name(n.Name), n, bn))
 			} else {
 				emit(m.a.LeadingAndText(n))
 			}
 		default:
 			// reserved, options, extension ranges, groups, empty: keep A's.
+			fields.element(m.a, el, "")
 			emit(m.a.LeadingAndText(el))
 		}
 	}
@@ -483,6 +513,7 @@ func (m *merger) message(a, b *ast.MessageNode) string {
 				emit(m.b.LeadingAndText(e))
 			}
 		case *ast.FieldNode, *ast.MapFieldNode, *ast.OneofNode, *ast.MessageNode, *ast.EnumNode:
+			fields.element(m.b, el, "")
 			emit(m.b.LeadingAndText(el))
 		}
 	}
@@ -490,8 +521,9 @@ func (m *merger) message(a, b *ast.MessageNode) string {
 	return m.a.Leading(a) + m.a.Between(a, a.OpenBrace) + body.String() + "\n}"
 }
 
-// oneof merges B's oneof entries onto A's matching oneof.
-func (m *merger) oneof(a, b *ast.OneofNode) string {
+// oneof merges B's oneof entries onto A's matching oneof. A oneof's members are
+// fields of its message, so they are claimed in the message's fields.
+func (m *merger) oneof(a, b *ast.OneofNode, fields *claims) string {
 	b_field_num, b_field_name := map[uint64]ast.Node{}, map[string]ast.Node{}
 	for _, el := range b.Decls {
 		if f, ok := el.(*ast.FieldNode); ok {
@@ -513,10 +545,12 @@ func (m *merger) oneof(a, b *ast.OneofNode) string {
 			if bel, ok := matchField(b_field_num, b_field_name, consumed, f.Tag, f.Name); ok {
 				consumed[bel] = true
 				m.checkField(f, bel)
+				fields.element(m.b, bel, name(f.Name))
 				emit(m.overrideField(name(f.Name), bel))
 				continue
 			}
 		}
+		fields.element(m.a, el, "")
 		emit(m.a.LeadingAndText(el))
 	}
 	a_opts := optionKeysOf(m.a, a.Decls)
@@ -530,6 +564,7 @@ func (m *merger) oneof(a, b *ast.OneofNode) string {
 				emit(m.b.LeadingAndText(e))
 			}
 		case *ast.FieldNode:
+			fields.element(m.b, el, "")
 			emit(m.b.LeadingAndText(el))
 		}
 	}
@@ -537,8 +572,8 @@ func (m *merger) oneof(a, b *ast.OneofNode) string {
 	return m.a.Leading(a) + m.a.Between(a, a.OpenBrace) + body.String() + "\n}"
 }
 
-// enum merges B's enum values onto A's, matching by name.
-func (m *merger) enum(a, b *ast.EnumNode) string {
+// enum merges B's enum values onto A's, matching by name. path is as message's.
+func (m *merger) enum(path string, a, b *ast.EnumNode) string {
 	b_val := map[string]*ast.EnumValueNode{}
 	for _, el := range b.Decls {
 		if v, ok := el.(*ast.EnumValueNode); ok {
@@ -550,6 +585,8 @@ func (m *merger) enum(a, b *ast.EnumNode) string {
 	var body strings.Builder
 	emit := func(s string) { body.WriteString("\n"); body.WriteString(s) }
 	b_opts := optionsOf(m.b, b.Decls)
+	values := m.claims(path, "enum value")
+	values.aliased = m.allowsAlias(a, b)
 
 	for _, el := range a.Decls {
 		if s, ok := m.overlayOption(name(a.Name), el, b_opts, consumed); ok {
@@ -559,10 +596,12 @@ func (m *merger) enum(a, b *ast.EnumNode) string {
 		if v, ok := el.(*ast.EnumValueNode); ok {
 			if bv, ok := b_val[name(v.Name)]; ok {
 				consumed[bv] = true
+				values.element(m.b, bv, "")
 				emit(m.b.LeadingAndText(bv))
 				continue
 			}
 		}
+		values.element(m.a, el, "")
 		emit(m.a.LeadingAndText(el))
 	}
 	a_opts := optionKeysOf(m.a, a.Decls)
@@ -576,6 +615,7 @@ func (m *merger) enum(a, b *ast.EnumNode) string {
 				emit(m.b.LeadingAndText(e))
 			}
 		case *ast.EnumValueNode:
+			values.element(m.b, el, "")
 			emit(m.b.LeadingAndText(el))
 		}
 	}
@@ -629,6 +669,92 @@ func (m *merger) service(a, b *ast.ServiceNode) string {
 	return m.a.Leading(a) + m.a.Between(a, a.OpenBrace) + body.String() + "\n}"
 }
 
+// --- collisions (always refused) ---
+
+// claims holds who took each name and number of one merged message or enum.
+//
+// It is filled as the elements are written, not read back from the merged
+// text, so that a collision can say where in the two inputs the claimants are;
+// the merged file is one nobody has.
+type claims struct {
+	m         *merger
+	path      string // of the message or enum
+	kind      string // what is claimed for: "field" or "enum value"
+	aliased   bool   // two names may share a number
+	by_name   map[string]claimant
+	by_number map[string]claimant
+}
+
+type claimant struct {
+	name string
+	pos  string
+}
+
+func (c claimant) String() string { return fmt.Sprintf("%q (%s)", c.name, c.pos) }
+
+func (m *merger) claims(path, kind string) *claims {
+	return &claims{m: m, path: path, kind: kind, by_name: map[string]claimant{}, by_number: map[string]claimant{}}
+}
+
+// element claims what an element of the merged message or enum takes, and
+// nothing for one that is neither a field nor a value. base_name is the name of
+// the base field it overrides, or "" for none; see overrideField.
+func (c *claims) element(f *protoast.File, el ast.Node, base_name string) {
+	switch n := el.(type) {
+	case *ast.FieldNode:
+		c.claim(f, n, overriddenName(base_name, n.Name), tagText(n.Tag))
+	case *ast.MapFieldNode:
+		c.claim(f, n, overriddenName(base_name, n.Name), tagText(n.Tag))
+	case *ast.GroupNode:
+		// The field a group declares is named by the group's name in lower case.
+		c.claim(f, n, strings.ToLower(name(n.Name)), tagText(n.Tag))
+	case *ast.OneofNode:
+		for _, member := range n.Decls {
+			c.element(f, member, "")
+		}
+	case *ast.EnumValueNode:
+		number := ""
+		if n.Number != nil {
+			// Formatted from the value: `1` and `0x1` are one number.
+			number = fmt.Sprint(n.Number.Value())
+		}
+		c.claim(f, n, name(n.Name), number)
+	}
+}
+
+func (c *claims) claim(f *protoast.File, n ast.Node, nm, number string) {
+	me := claimant{name: nm, pos: position(f, n)}
+	by_name, name_taken := c.by_name[nm]
+	by_number, number_taken := c.by_number[number]
+	if name_taken {
+		c.m.collisions = append(c.m.collisions, fmt.Sprintf("%s: %s name %q is declared at both %s and %s; keep one of them, or rename one", c.path, c.kind, nm, by_name.pos, me.pos))
+	} else {
+		c.by_name[nm] = me
+	}
+	if number == "" {
+		return
+	}
+	if !number_taken {
+		c.by_number[number] = me
+		return
+	}
+	if c.aliased || name_taken && by_number == by_name {
+		// Allowed, or the same two said once already.
+		return
+	}
+	c.m.collisions = append(c.m.collisions, fmt.Sprintf("%s: %s number %s is taken by both %s and %s; give one of them another number", c.path, c.kind, number, by_number, me))
+}
+
+// allowsAlias reports whether the enum merged of a and b sets `allow_alias`.
+// The base's word is the one kept where both have one; see mergeOption.
+func (m *merger) allowsAlias(a, b *ast.EnumNode) bool {
+	o, f := optionsOf(m.a, a.Decls)["allow_alias"], m.a
+	if o == nil {
+		o, f = optionsOf(m.b, b.Decls)["allow_alias"], m.b
+	}
+	return o != nil && f.Text(o.Val) == "true"
+}
+
 // --- conflict checks (only recorded; enforced by the public API in strict mode) ---
 
 func (m *merger) checkField(a *ast.FieldNode, bn ast.Node) {
@@ -665,7 +791,7 @@ func (m *merger) overrideField(a_name string, bn ast.Node) string {
 	case *ast.MapFieldNode:
 		nm = n.Name
 	}
-	if nm == nil || nm.Val != "_" {
+	if nm == nil || overriddenName(a_name, nm) == nm.Val {
 		return m.b.LeadingAndText(bn)
 	}
 	s := m.b.Leading(bn) + m.b.TextReplacing(bn, nm, a_name)
@@ -673,6 +799,15 @@ func (m *merger) overrideField(a_name string, bn ast.Node) string {
 		s += " " + t
 	}
 	return s
+}
+
+// overriddenName is the name an overlay's field nm goes by when it overrides
+// the base's field a_name, or overrides none ("").
+func overriddenName(a_name string, nm *ast.IdentNode) string {
+	if a_name != "" && name(nm) == "_" {
+		return a_name
+	}
+	return name(nm)
 }
 
 // mergeRPC renders the overlay rpc b overriding the base rpc a (same name). A
@@ -727,6 +862,13 @@ func tagVal(t *ast.UintLiteralNode) uint64 {
 		return 0
 	}
 	return t.Val
+}
+
+func tagText(t *ast.UintLiteralNode) string {
+	if t == nil {
+		return ""
+	}
+	return fmt.Sprint(t.Val)
 }
 
 func indexField(by_num map[uint64]ast.Node, by_name map[string]ast.Node, tag *ast.UintLiteralNode, nm *ast.IdentNode, node ast.Node) {
@@ -1028,21 +1170,65 @@ func unionOptions(a, b *protoast.File) []string {
 	return out
 }
 
-// unionTopLevel collects the text of all top-level decls of type T from a then
-// b, de-duplicated by exact text and preserving first-seen order.
-func unionTopLevel[T ast.Node](a, b *protoast.File) []string {
-	seen := map[string]bool{}
-	var out []string
+// unionImports collects the imports of a then b, one for each path, in
+// first-seen order.
+//
+// A path is imported once however often it is said, since a compiler refuses
+// the second. Where a path is imported in two ways the one that gives more is
+// kept: `import public` gives its importers the path as well, and a plain
+// import lets names be used that `weak` and `option` do not.
+func unionImports(a, b *protoast.File) []string {
+	gives := func(n *ast.ImportNode) int {
+		switch {
+		case n.Modifier == nil:
+			return 1
+		case n.Modifier.Val == "public":
+			return 2
+		default:
+			return 0
+		}
+	}
+
+	type entry struct {
+		node *ast.ImportNode
+		text string
+	}
+	at := map[string]int{}
+	var kept []entry
 	for _, f := range []*protoast.File{a, b} {
 		for _, d := range f.Node.Decls {
-			if n, ok := d.(T); ok {
-				t := f.Text(n)
-				if !seen[t] {
-					seen[t] = true
-					out = append(out, t)
-				}
+			n, ok := d.(*ast.ImportNode)
+			if !ok {
+				continue
+			}
+			path := n.Name.AsString()
+			i, seen := at[path]
+			if !seen {
+				at[path] = len(kept)
+				kept = append(kept, entry{n, f.Text(n)})
+			} else if gives(n) > gives(kept[i].node) {
+				kept[i] = entry{n, f.Text(n)}
 			}
 		}
 	}
+
+	out := make([]string, 0, len(kept))
+	for _, e := range kept {
+		out = append(out, e.text)
+	}
 	return out
+}
+
+// tokens is a node written with its spacing and comments taken out, so that two
+// nodes compare equal when they say the same thing in the same words.
+func tokens(f *protoast.File, n ast.Node) string {
+	c, ok := n.(ast.CompositeNode)
+	if !ok {
+		return f.Text(n)
+	}
+	parts := make([]string, 0, len(c.Children()))
+	for _, child := range c.Children() {
+		parts = append(parts, tokens(f, child))
+	}
+	return strings.Join(parts, " ")
 }

@@ -10,9 +10,10 @@ import (
 	"github.com/protobuf-orm/protobuf-merge/internal/protoast"
 )
 
-// Run `go test ./internal/merge -update` to (re)generate the want.proto golden
-// files after an intentional behavior change, then review the diff.
-var update = flag.Bool("update", false, "regenerate testdata want.proto golden files")
+// Run `go test ./internal/merge -update` to (re)generate the want.proto and
+// want.err golden files after an intentional behavior change, then review the
+// diff.
+var update = flag.Bool("update", false, "regenerate testdata want.proto and want.err golden files")
 
 const testdataDir = "../../testdata"
 
@@ -54,15 +55,46 @@ func caseNames(t *testing.T) []string {
 	return names
 }
 
+// wantRefusal returns the error a case expects, if it is one that is refused.
+func wantRefusal(t *testing.T, name string) (string, bool) {
+	t.Helper()
+	b, err := os.ReadFile(casePath(name, "want.err"))
+	if os.IsNotExist(err) {
+		return "", false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b), true
+}
+
 // TestGolden merges testdata/<case>/{a,b}.proto and compares the result against
 // the checked-in want.proto. Each case is self-describing: read a.proto, b.proto
-// and want.proto to see exactly what is merged and what comes out.
+// and want.proto to see exactly what is merged and what comes out. A case with a
+// want.err instead is a merge that is refused, and that is the error.
 func TestGolden(t *testing.T) {
 	for _, name := range caseNames(t) {
 		t.Run(name, func(t *testing.T) {
 			a, b := readCase(t, name)
 
 			got, err := Merge("a.proto", a, "b.proto", b, Options{})
+			if refusal, ok := wantRefusal(t, name); ok {
+				if err == nil {
+					t.Fatalf("Merge did not refuse; it wrote\n%s", got)
+				}
+				if *update {
+					if err := os.WriteFile(casePath(name, "want.err"), []byte(err.Error()+"\n"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				} else if err.Error()+"\n" != refusal {
+					t.Errorf("error != want.err\n--- got ---\n%v\n--- want ---\n%s", err, refusal)
+				}
+				// It is not for -strict to decide, so -strict says the same.
+				if _, strict_err := Merge("a.proto", a, "b.proto", b, Options{Strict: true}); strict_err == nil || strict_err.Error() != err.Error() {
+					t.Errorf("-strict says something else: %v", strict_err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("Merge: %v", err)
 			}

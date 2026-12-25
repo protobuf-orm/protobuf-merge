@@ -1,0 +1,8 @@
+// A field cannot be moved into a oneof by saying it there: it would be declared
+// twice. `x` is taken by name and number, and `y`'s number by another name.
+message M {
+  oneof k {
+    string x = 1;
+    string z = 2;
+  }
+}

@@ -1,0 +1,5 @@
+// The same the other way: base's `x` is in a oneof, and so is its number 2.
+message M {
+  string x = 1;
+  map<string, string> z = 2;
+}

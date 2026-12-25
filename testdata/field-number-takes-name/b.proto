@@ -1,0 +1,6 @@
+// Overlay's `b` is base `a` by number, and takes the name base `b` has.
+message Outer {
+  message M {
+    string b = 1;
+  }
+}

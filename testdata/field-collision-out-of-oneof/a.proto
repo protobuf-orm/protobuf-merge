@@ -1,0 +1,12 @@
+edition = "2023";
+
+package sample;
+
+message M {
+  oneof k {
+    string x = 1;
+  }
+  oneof l {
+    string y = 2;
+  }
+}

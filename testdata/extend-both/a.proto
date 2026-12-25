@@ -1,0 +1,12 @@
+edition = "2023";
+
+package sample;
+
+message T {
+  extensions 100 to 199;
+}
+
+// Kept, with its comment.
+extend T {
+  string note = 100;
+}

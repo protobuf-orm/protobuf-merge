@@ -1,0 +1,3 @@
+merge: 2 name(s) or number(s) taken twice:
+  - M: field name "x" is declared at both a.proto:7:5 and b.proto:3:3; keep one of them, or rename one
+  - M: field number 2 is taken by both "y" (a.proto:10:5) and "z" (b.proto:4:3); give one of them another number

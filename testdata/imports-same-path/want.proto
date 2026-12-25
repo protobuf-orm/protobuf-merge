@@ -1,0 +1,12 @@
+edition = "2023";
+package sample;
+
+import "google/protobuf/any.proto";
+import public "google/protobuf/empty.proto";
+import public "google/protobuf/timestamp.proto";
+
+message Foo {
+  google.protobuf.Any any = 1;
+  google.protobuf.Empty empty = 2;
+  google.protobuf.Timestamp at = 3;
+}

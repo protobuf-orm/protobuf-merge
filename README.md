@@ -26,12 +26,31 @@ on top:
 | enum value                  | name              | new values appended; on a match the overlay wins                               |
 | nested message / enum       | name              | merged recursively                                                             |
 | reserved / extension ranges | —                 | base's are preserved                                                           |
-| imports / file options      | —                 | unioned (de-duplicated; file options by name, overlay wins)                    |
+| imports                     | path              | unioned; a path both import is one import, `public` if either says so          |
+| file options                | name              | unioned; the overlay wins                                                      |
+| top-level `extend`          | whole block       | overlay's appended, except one identical to a block of the base                |
 | option on a message, enum, oneof or service | name | overlay-only are appended; one both declare is **merged** when both values are message literals (see below), and otherwise keeps the base's |
 | comments                    | —                 | leading and trailing comments are preserved                                    |
 
 The overlay may be an **incomplete fragment**: it need not declare a header and
 may reference types it doesn't define.
+
+### Collisions are refused
+
+Every combination above has one meaning except two elements that claim the same
+thing: two fields of one name or one number in a message (a `oneof`'s members
+are its message's fields), or two enum values of one number without
+`allow_alias`. A compiler refuses such a file and neither claimant is plainly
+the one meant, so the merge fails, with or without `-strict`, and names the
+message and both claimants:
+
+```
+merge: 1 name(s) or number(s) taken twice:
+  - M: field number 2 is taken by both "a" (overlay.proto:4:3) and "b" (base.proto:7:3); give one of them another number
+```
+
+It is how an overlay that renumbers a field onto another's number, or gives a
+value a new name at a number the enum has, is told.
 
 ### The `_` placeholder — keep part of the base
 
@@ -97,9 +116,11 @@ Services are emitted first, then messages/enums in dependency order:
 
 Each scenario lives in `testdata/<case>/` as three files you can read:
 `a.proto` (base), `b.proto` (overlay), and `want.proto` (expected merged
-output). `go test ./...` merges every case and checks it against its
-`want.proto` (and that the result parses and is idempotent). After an
-intentional behavior change, regenerate the goldens and review the diff:
+output), or `want.err` where the merge is refused (the expected error; create it
+empty for a new case). `go test ./...` merges every case and checks it against
+its `want.proto` (and that the result parses and is idempotent) or `want.err`.
+After an intentional behavior change, regenerate the goldens and review the
+diff:
 
 ```shell
 go test ./internal/merge -update
@@ -110,11 +131,14 @@ go test ./internal/merge -update
 - Top-level declaration order follows the ordering rules above, not either
   input's literal order.
 - `extend` blocks and extension ranges are passed through from the base but not
-  deep-merged; a base-only `reserved` is kept but overlay `reserved` is not unioned.
+  deep-merged: two `extend` blocks that share only some of their fields are both
+  kept, and declare those twice. A base-only `reserved` is kept but overlay
+  `reserved` is not unioned.
 - Field matching is scoped: an overlay top-level field is matched against base
   top-level fields, and overlay `oneof` entries against the matching base
   `oneof`. An overlay field that targets a base field living inside a `oneof`
-  (or vice-versa) is not cross-matched and may yield a duplicate tag.
+  (or vice-versa) is not cross-matched: it would be declared twice, and is
+  refused as a collision.
 - Options are de-duplicated by name: a **file** option takes the overlay's value
   on a collision (overlay wins); an option on a message/enum/oneof/service is
   merged as described above, keeping the **base's** value where the two set a

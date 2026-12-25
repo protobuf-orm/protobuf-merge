@@ -1,0 +1,8 @@
+message T {}
+
+// Base's own block, spaced otherwise.
+extend T { string note=100; }
+
+extend T {
+  string more = 101;
+}

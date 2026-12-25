@@ -1,4 +1,5 @@
-// Overlay's `a` matches base `a` by name and base `b` by number; it must not be emitted twice.
+// Overlay's `a` is base `a` by name, and takes the number base `b` has. Nothing
+// says which of the two is meant to have it.
 message M {
   string a = 2;
 }
