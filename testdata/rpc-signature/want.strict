@@ -1,0 +1,4 @@
+merge: 3 strict conflict(s):
+  - rpc-signature: FooService.Get (request (A) -> (C)) at a.proto:6:3
+  - rpc-signature: FooService.Get (response (B) -> (C)) at a.proto:6:3
+  - rpc-signature: FooService.Watch (response (B) -> (stream B)) at a.proto:7:3

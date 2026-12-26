@@ -1,0 +1,9 @@
+edition = "2023";
+package sample;
+
+enum E {
+  Z = 0;
+  A = 1;
+  option allow_alias = true;
+  B = 1;
+}

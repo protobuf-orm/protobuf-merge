@@ -1,0 +1,17 @@
+// Nothing here differs from base but in how it is written, so -strict has
+// nothing to report.
+syntax='proto3';
+
+option go_package='example.com/a';
+
+service FooService {
+  rpc Get(.sample.v1.Foo) returns (.google.protobuf.Empty);
+}
+
+message Foo {
+  option deprecated_legacy_json_field_conflicts=false;
+  Foo.Inner inner = 1;
+  .sample.v1.Foo foo = 2;
+  map<string, v1.Foo> foos = 3;
+  .google.protobuf.Empty empty = 4;
+}

@@ -1,0 +1,13 @@
+edition = "2023";
+package sample;
+
+service FooService {
+  rpc Pull(A) returns (stream B);
+  rpc Push(stream A) returns (B);
+  rpc Sync(stream A) returns (stream B);
+  rpc Both(stream A) returns (stream B);
+}
+
+message A {}
+
+message B {}

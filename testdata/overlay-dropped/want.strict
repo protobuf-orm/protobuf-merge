@@ -1,0 +1,7 @@
+merge: 6 strict conflict(s):
+  - dropped: T (the overlay's `extensions 200 to 299` at b.proto:5:3 is left out) at a.proto:5:1
+  - dropped: M.Nested (the overlay's `reserved 1` at b.proto:17:5 is left out) at a.proto:14:3
+  - dropped: M (the overlay's `reserved 20, 21` at b.proto:11:3 is left out) at a.proto:9:1
+  - dropped: M (the overlay's `reserved older` at b.proto:12:3 is left out) at a.proto:9:1
+  - dropped: M (the overlay's `extend T` at b.proto:13:3 is left out) at a.proto:9:1
+  - dropped: E (the overlay's `reserved 7` at b.proto:23:3 is left out) at a.proto:17:1

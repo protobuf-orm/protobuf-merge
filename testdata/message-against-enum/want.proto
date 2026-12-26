@@ -1,0 +1,10 @@
+edition = "2023";
+package sample;
+
+message X {
+  string a = 1;
+}
+
+enum Y {
+  Y_UNSPECIFIED = 0;
+}

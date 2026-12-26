@@ -1,0 +1,3 @@
+merge: 2 strict conflict(s):
+  - declaration-kind: X (the overlay's enum at b.proto:2:1 is left out) at a.proto:5:1
+  - declaration-kind: Y (the overlay's message at b.proto:6:1 is left out) at a.proto:9:1

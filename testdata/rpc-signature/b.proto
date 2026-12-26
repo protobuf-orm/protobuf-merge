@@ -1,0 +1,8 @@
+// The overlay's signature is taken. -strict reports it, unless `_` says that
+// the override is meant.
+service FooService {
+  rpc Get(C) returns (C);
+  rpc Watch(A) returns (stream B);
+  rpc Same(A) returns (stream B);
+  rpc Kept(_) returns (C);
+}

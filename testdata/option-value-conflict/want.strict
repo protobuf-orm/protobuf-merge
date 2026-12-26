@@ -1,0 +1,3 @@
+merge: 2 strict conflict(s):
+  - option-value: Foo option deprecated (base false, overlay true; the base's is kept) at a.proto:8:23
+  - option-value: Foo option (orm.message).rpc.get.disabled (base false, overlay true; the base's is kept) at a.proto:9:49

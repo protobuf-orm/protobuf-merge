@@ -1,0 +1,4 @@
+// The overlay says nothing of `C`; it must still come out once.
+message N {
+  string note = 1;
+}

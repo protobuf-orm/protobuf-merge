@@ -1,0 +1,13 @@
+edition = "2023";
+package sample;
+
+message M {
+  map<string, int32> value_type = 1;
+  map<int32, string> key_type = 2;
+  map<string, string> new_name = 3;
+  map<string, string> number = 14;
+  string to_plain = 5;
+  map<string, string> to_map = 6;
+  map<string, string> same = 7;
+  map<string, int32> kept = 8;
+}

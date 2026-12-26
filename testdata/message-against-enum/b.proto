@@ -1,0 +1,8 @@
+// Base's kind stands and the overlay's declaration is left out.
+enum X {
+  X_UNSPECIFIED = 0;
+}
+
+message Y {
+  string a = 1;
+}

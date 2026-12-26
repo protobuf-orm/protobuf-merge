@@ -1,0 +1,5 @@
+// A value of a new name and a number base has, in an enum with no `allow_alias`.
+enum E {
+  Z = 0;
+  B = 0x1;
+}

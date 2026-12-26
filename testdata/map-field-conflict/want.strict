@@ -1,0 +1,7 @@
+merge: 6 strict conflict(s):
+  - field-retyped: value_type (type map<string, string> -> map<string, int32>) at a.proto:6:3
+  - field-retyped: key_type (type map<string, string> -> map<int32, string>) at a.proto:7:3
+  - field-renamed: old_name (number 3 renamed "old_name" -> "new_name") at a.proto:8:3
+  - field-renumbered: number ("number" renumbered 4 -> 14) at a.proto:9:3
+  - field-retyped: to_plain (type map<string, string> -> string) at a.proto:10:3
+  - field-retyped: to_map (type string -> map<string, string>) at a.proto:11:3

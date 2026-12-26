@@ -1,7 +1,8 @@
 edition = "2023";
+
 package sample;
 
 message M {
-  string a = 2;
-  string b = 2;
+  string x = 1;
+  string y = 2;
 }

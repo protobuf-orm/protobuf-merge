@@ -1,0 +1,2 @@
+merge: 1 strict conflict(s):
+  - option-value: <file> option go_package (base "example.com/a", overlay "example.com/b"; the overlay's is kept) at a.proto:5:1

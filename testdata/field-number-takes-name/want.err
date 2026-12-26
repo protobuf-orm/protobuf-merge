@@ -1,0 +1,2 @@
+merge: 1 name(s) or number(s) taken twice:
+  - Outer.M: field name "b" is declared at both b.proto:4:5 and a.proto:8:5; keep one of them, or rename one

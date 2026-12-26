@@ -1,0 +1,9 @@
+syntax = "proto2";
+
+package sample;
+
+message M {
+  optional group G = 1 {
+    optional int32 v = 1;
+  }
+}

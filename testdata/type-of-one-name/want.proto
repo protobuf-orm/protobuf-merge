@@ -1,0 +1,10 @@
+syntax = "proto3";
+package sample;
+
+message Foo {}
+
+message M {
+  message Foo {}
+  .sample.Foo nested = 1;
+  .sample.M.Foo kept = 2;
+}
